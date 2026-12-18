@@ -1,0 +1,229 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+		A1B2C3D4E5F6000000000011 /* TahtApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000001 /* TahtApp.swift */; };
+		A1B2C3D4E5F6000000000012 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000002 /* ContentView.swift */; };
+		A1B2C3D4E5F6000000000013 /* Game.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000003 /* Game.swift */; };
+		A1B2C3D4E5F6000000000014 /* Units.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000004 /* Units.swift */; };
+		A1B2C3D4E5F6000000000015 /* Places.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000005 /* Places.swift */; };
+
+		A1B2C3D4E5F6000000000001 /* TahtApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TahtApp.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000003 /* Game.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Game.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000004 /* Units.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Units.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000005 /* Places.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Places.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000000000020 /* TahtSavunmasi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TahtSavunmasi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+
+		A1B2C3D4E5F6000000000030 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+
+		A1B2C3D4E5F6000000000040 = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F6000000000041 /* TahtSavunmasi */,
+				A1B2C3D4E5F6000000000042 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E5F6000000000041 /* TahtSavunmasi */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F6000000000001 /* TahtApp.swift */,
+				A1B2C3D4E5F6000000000002 /* ContentView.swift */,
+				A1B2C3D4E5F6000000000003 /* Game.swift */,
+				A1B2C3D4E5F6000000000004 /* Units.swift */,
+				A1B2C3D4E5F6000000000005 /* Places.swift */,
+			);
+			path = TahtSavunmasi;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E5F6000000000042 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F6000000000020 /* TahtSavunmasi.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+
+		A1B2C3D4E5F6000000000050 /* TahtSavunmasi */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1B2C3D4E5F6000000000070;
+			buildPhases = (
+				A1B2C3D4E5F6000000000060 /* Sources */,
+				A1B2C3D4E5F6000000000030 /* Frameworks */,
+				A1B2C3D4E5F6000000000061 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TahtSavunmasi;
+			productName = TahtSavunmasi;
+			productReference = A1B2C3D4E5F6000000000020 /* TahtSavunmasi.app */;
+			productType = "com.apple.product-type.application";
+		};
+
+		A1B2C3D4E5F6000000000051 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					A1B2C3D4E5F6000000000050 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = A1B2C3D4E5F6000000000071;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A1B2C3D4E5F6000000000040;
+			productRefGroup = A1B2C3D4E5F6000000000042 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A1B2C3D4E5F6000000000050 /* TahtSavunmasi */,
+			);
+		};
+
+		A1B2C3D4E5F6000000000061 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+
+		A1B2C3D4E5F6000000000060 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D4E5F6000000000011 /* TahtApp.swift in Sources */,
+				A1B2C3D4E5F6000000000012 /* ContentView.swift in Sources */,
+				A1B2C3D4E5F6000000000013 /* Game.swift in Sources */,
+				A1B2C3D4E5F6000000000014 /* Units.swift in Sources */,
+				A1B2C3D4E5F6000000000015 /* Places.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+
+		A1B2C3D4E5F6000000000080 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A1B2C3D4E5F6000000000081 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A1B2C3D4E5F6000000000082 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Taht Savunması";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Oyun, odanı tarayıp savunmanı gerçek yüzeylere kurmak için kamerayı kullanır.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Oynadığın yere göre puan çarpanı vermek için yaklaşık konumun kullanılır.";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiredDeviceCapabilities = arkit;
+				INFOPLIST_KEY_UIStatusBarHidden = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kocerozan.tahtsavunmasi;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A1B2C3D4E5F6000000000083 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Taht Savunması";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Oyun, odanı tarayıp savunmanı gerçek yüzeylere kurmak için kamerayı kullanır.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Oynadığın yere göre puan çarpanı vermek için yaklaşık konumun kullanılır.";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiredDeviceCapabilities = arkit;
+				INFOPLIST_KEY_UIStatusBarHidden = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kocerozan.tahtsavunmasi;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+
+		A1B2C3D4E5F6000000000070 /* Build configuration list for PBXNativeTarget "TahtSavunmasi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D4E5F6000000000082 /* Debug */,
+				A1B2C3D4E5F6000000000083 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1B2C3D4E5F6000000000071 /* Build configuration list for PBXProject "TahtSavunmasi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D4E5F6000000000080 /* Debug */,
+				A1B2C3D4E5F6000000000081 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = A1B2C3D4E5F6000000000051 /* Project object */;
+}

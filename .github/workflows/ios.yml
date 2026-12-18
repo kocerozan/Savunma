@@ -1,0 +1,21 @@
+name: iOS derleme
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Derle (imzasız, simülatör)
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/TahtSavunmasi.xcodeproj -scheme TahtSavunmasi \
+            -sdk iphonesimulator -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error|warning: unre|BUILD|\*\*" || true
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Hata özeti
+        if: failure()
+        run: grep -n "error" build.log | head -60 || tail -60 build.log
