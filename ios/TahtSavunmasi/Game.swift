@@ -3,86 +3,102 @@ import ARKit
 import SceneKit
 import UIKit
 
-enum Phase { case menu, scan, door, throne, build, wave, over }
+enum Phase { case menu, scan, door, throne, build, battle, over }
 
 enum BuildItem: String, CaseIterable, Identifiable {
-    case ranged, wall, melee
+    case light, heavy, wall, squad
     var id: String { rawValue }
-    var cost: Int {
-        switch self {
-        case .ranged: return 60
-        case .wall: return 40
-        case .melee: return 50
-        }
-    }
-    var limit: Int {
-        switch self {
-        case .ranged: return 6
-        case .wall: return 5
-        case .melee: return 6
-        }
-    }
     func title(_ era: Era) -> String {
         switch self {
-        case .ranged: return era == .old ? "Okçu" : "Taret"
+        case .light: return era == .old ? "Okçu" : "Tüfekli"
+        case .heavy: return era == .old ? "Büyük okçu" : "Topçu"
         case .wall: return era == .old ? "Sur" : "Bariyer"
-        case .melee: return era == .old ? "Kılıççı" : "Nöbetçi"
+        case .squad: return era == .old ? "Kılıççılar" : "Nöbetçiler"
         }
     }
     func icon(_ era: Era) -> String {
         switch self {
-        case .ranged: return era == .old ? "🏹" : "🔫"
+        case .light: return era == .old ? "🏹" : "🔫"
+        case .heavy: return era == .old ? "🎯" : "💥"
         case .wall: return era == .old ? "🪵" : "🧱"
-        case .melee: return era == .old ? "⚔️" : "🛡️"
+        case .squad: return era == .old ? "⚔️" : "🛡️"
         }
     }
 }
 
-final class Enemy {
-    let id: Int
-    let kind: EnemyKind
-    let node: SCNNode
-    var hp: Float
-    let maxHp: Float
-    var pos: simd_float3
-    var climb: Float = 0
-    var climbWall: Int = -1
-    var passed = Set<Int>()
-    var atWall: Wall?
-    var dead = false
-    init(id: Int, kind: EnemyKind, node: SCNNode, hp: Float, pos: simd_float3) {
-        self.id = id; self.kind = kind; self.node = node
-        self.hp = hp; self.maxHp = hp; self.pos = pos
-    }
-}
-
 final class Wall {
-    let id: Int
     let node: SCNNode
     var hp: Float
-    let maxHp: Float
     let center: simd_float3
     let dir: simd_float3      // surun uzunluğu boyunca
     let normal: simd_float3   // kapıdan tahta doğru
     let half: Float
-    init(id: Int, node: SCNNode, hp: Float, center: simd_float3, dir: simd_float3, normal: simd_float3, half: Float) {
-        self.id = id; self.node = node; self.hp = hp; self.maxHp = hp
-        self.center = center; self.dir = dir; self.normal = normal; self.half = half
+    init(node: SCNNode, hp: Float, center: simd_float3, dir: simd_float3, normal: simd_float3, half: Float) {
+        self.node = node; self.hp = hp; self.center = center; self.dir = dir; self.normal = normal; self.half = half
+    }
+    /// Noktaya en yakın sur noktası.
+    func closest(to p: simd_float3) -> simd_float3 {
+        let t = max(-half, min(half, simd_dot(p - center, dir)))
+        return center + dir * t
     }
 }
 
 final class Defender {
     let item: BuildItem
-    let node: SCNNode
+    let era: Era
+    let node: SCNNode     // konumlanan düğüm
+    let body: SCNNode     // hedefe dönen gövde
     let home: simd_float3
     var pos: simd_float3
     var hp: Float
-    let maxHp: Float
-    var cd: Float = 0.5
+    var cd: Float
+    let onFloor: Bool
     var dead = false
-    init(item: BuildItem, node: SCNNode, home: simd_float3, hp: Float) {
-        self.item = item; self.node = node; self.home = home; self.pos = home
-        self.hp = hp; self.maxHp = hp
+    init(item: BuildItem, era: Era, node: SCNNode, body: SCNNode, pos: simd_float3, hp: Float, onFloor: Bool) {
+        self.item = item; self.era = era; self.node = node; self.body = body
+        self.home = pos; self.pos = pos; self.hp = hp; self.onFloor = onFloor
+        self.cd = Float.random(in: 0.2...1.2)
+    }
+}
+
+final class Enemy {
+    let kind: EnemyKind
+    let node: SCNNode
+    var hp: Float
+    var pos: simd_float3
+    let lane: Float
+    let seed: Float
+    var cd: Float
+    var retarget: Float = 0
+    var tDef: Defender?
+    var tWall: Wall?
+    var tThrone = false
+    var atWall: Wall?
+    var dead = false
+    init(kind: EnemyKind, node: SCNNode, hp: Float, pos: simd_float3, lane: Float) {
+        self.kind = kind; self.node = node; self.hp = hp; self.pos = pos; self.lane = lane
+        self.seed = Float.random(in: 0...6.28)
+        self.cd = Float.random(in: 0.3...kind.cooldown)
+    }
+}
+
+final class Shot {
+    let node: SCNNode
+    let from: simd_float3
+    var to: simd_float3
+    var t: Float = 0
+    let dur: Float
+    let arc: Float
+    let dmg: Float
+    let splash: Float
+    let friendly: Bool        // savunanların mermisi mi
+    var enemy: Enemy?
+    var defender: Defender?
+    var wall: Wall?
+    var throne = false
+    init(node: SCNNode, from: simd_float3, to: simd_float3, dur: Float, arc: Float, dmg: Float, splash: Float, friendly: Bool) {
+        self.node = node; self.from = from; self.to = to; self.dur = dur
+        self.arc = arc; self.dmg = dmg; self.splash = splash; self.friendly = friendly
     }
 }
 
@@ -91,24 +107,22 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
     // MARK: Arayüzün izlediği durum
     @Published var phase: Phase = .menu
     @Published var mode: GameMode = .mix
-    @Published var era: Era = .old
-    @Published var hp: Int = 100
-    @Published var coins: Int = 0
-    @Published var wave: Int = 0
-    @Published var score: Int = 0
+    @Published var attackEra: Era = .old
+    @Published var buildEra: Era = .old
+    @Published var hpPct: Int = 100
     @Published var kills: Int = 0
+    @Published var score: Int = 0
+    @Published var seconds: Int = 0
+    @Published var alive: Int = 0
+    @Published var placed: Int = 0
     @Published var hint: String = ""
     @Published var banner: String = ""
     @Published var selected: BuildItem? = nil
-    @Published var armed = false
-    @Published var specialTenths: Int = 0     // 0 = hazır, 10 = yeni kullanıldı
     @Published var planeCount = 0
-    @Published var level = 1
-    @Published var best: Int = UserDefaults.standard.integer(forKey: "taht_best")
-    @Published var counts: [BuildItem: Int] = [:]
+    @Published var best: Int = UserDefaults.standard.integer(forKey: "taht_best_sec")
 
     let places = PlaceStore()
-    let maxHp = 100
+    let hasLidar = ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
     weak var view: ARSCNView?
 
     // MARK: İç durum
@@ -116,25 +130,38 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
     private var link: CADisplayLink?
     private var lastTime: CFTimeInterval = 0
     private var floorY: Float = 0
+    private var lift: Float = 0.002
     private var door = simd_float3(0, 0, 0)
     private var throne = simd_float3(0, 0, 1)
     private var pathDir = simd_float3(0, 0, 1)
-    private var pathLen: Float = 1
+    private var side = simd_float3(1, 0, 0)
     private var gateNode: SCNNode?
     private var throneNode: SCNNode?
 
     private var enemies: [Enemy] = []
     private var walls: [Wall] = []
     private var defenders: [Defender] = []
-    private var queue: [EnemyKind] = []
-    private var spawnTimer: Float = 0
-    private var reload: Float = 0
-    private var specialCd: Float = 0
-    private var nextID = 0
-    private var bannerToken = 0
+    private var shots: [Shot] = []
 
-    private let wallLength: Float = 0.5
-    private let wallHeight: Float = 0.10
+    private var time: Float = 0
+    private var spawnAcc: Float = 0
+    private var bossTimer: Float = 45
+    private var throneHp: Float = 400
+    private let throneMax: Float = 400
+    private var killCount = 0
+    private var scoreF: Double = 0
+    private var statTimer: Float = 0
+    private var strikeCd: Float = 0
+    private var lastDrag = CGPoint(x: -1000, y: -1000)
+    private var bannerToken = 0
+    private var showTint = false
+    private var showOcc = false
+
+    private let doorWidth: Float = 0.7
+    private let wallLength: Float = 0.4
+    private let wallHeight: Float = 0.055
+    private let maxDefenders = 300
+    private let maxWalls = 14
 
     // MARK: Kurulum
 
@@ -145,7 +172,13 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         v.autoenablesDefaultLighting = true
         v.automaticallyUpdatesLighting = true
         v.scene.rootNode.addChildNode(world)
-        runSession(reset: true)
+        lift = hasLidar ? 0.005 : 0.002
+        guard ARWorldTrackingConfiguration.isSupported else { return }
+        let c = ARWorldTrackingConfiguration()
+        c.planeDetection = [.horizontal, .vertical]
+        c.environmentTexturing = .automatic
+        if hasLidar { c.sceneReconstruction = .mesh }
+        v.session.run(c, options: [.resetTracking, .removeExistingAnchors])
         if link == nil {
             let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
             l.add(to: .main, forMode: .common)
@@ -154,23 +187,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         places.locate()
     }
 
-    private func runSession(reset: Bool) {
-        guard ARWorldTrackingConfiguration.isSupported, let v = view else { return }
-        let c = ARWorldTrackingConfiguration()
-        c.planeDetection = [.horizontal, .vertical]
-        c.environmentTexturing = .automatic
-        v.session.run(c, options: reset ? [.resetTracking, .removeExistingAnchors] : [])
-    }
-
-    private func eraFor(_ w: Int) -> Era {
-        switch mode {
-        case .old: return .old
-        case .new: return .new
-        case .mix: return w % 2 == 1 ? .old : .new
-        }
-    }
-
-    private func say(_ text: String, seconds: Double = 2.4) {
+    private func say(_ text: String, seconds: Double = 2.6) {
         banner = text
         bannerToken += 1
         let token = bannerToken
@@ -184,30 +201,39 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         UIImpactFeedbackGenerator(style: style).impactOccurred()
     }
 
+    private func yaw(_ d: simd_float3) -> Float { atan2(-d.x, -d.z) }
+
+    private func dxz(_ a: simd_float3, _ b: simd_float3) -> Float {
+        let x = a.x - b.x, z = a.z - b.z
+        return (x * x + z * z).squareRoot()
+    }
+
     // MARK: Akış
 
     func start(mode m: GameMode) {
         mode = m
-        era = eraFor(1)
-        clearUnits()
+        attackEra = m == .new ? .new : .old
+        buildEra = attackEra
+        clearAll()
         gateNode?.removeFromParentNode(); gateNode = nil
         throneNode?.removeFromParentNode(); throneNode = nil
         resetStats()
-        applyPlaceBonus()
-        setPlanes(visible: true)
+        scoreF = Double(places.takeBonus())
+        score = Int(scoreF)
+        setSurfaces(tint: true, occ: false)
         phase = .scan
-        hint = "Telefonu yavaşça gezdir: zemini, lavaboyu, tezgâhı tara. Renkli alanlar algılanan yüzeyler."
+        hint = "Telefonu yavaşça gezdir: zemini, tezgâhı, lavaboyu ve duvarları tara. Renkli alanlar algılanan yüzeyler."
     }
 
     private func resetStats() {
-        hp = maxHp; coins = 160; wave = 0; score = 0; kills = 0; level = 1
-        selected = nil; armed = false; specialCd = 0; specialTenths = 0; reload = 0
-        counts = [:]
+        time = 0; spawnAcc = 0; bossTimer = 45; throneHp = throneMax
+        killCount = 0; kills = 0; seconds = 0; alive = 0; hpPct = 100
+        selected = nil; strikeCd = 0
     }
 
     func finishScan() {
         phase = .door
-        hint = "Düşmanın gireceği yere dokun: kapının önündeki zemin."
+        hint = "Ordunun gireceği yere dokun: kapının önündeki zemin."
     }
 
     func useMyPositionAsThrone() {
@@ -219,129 +245,109 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
     private func setThrone(_ p: simd_float3) {
         let d = simd_float3(p.x - door.x, 0, p.z - door.z)
         let len = simd_length(d)
-        if len < 0.6 {
-            say("Kapıya çok yakın. En az 60 cm uzağa koy.")
+        if len < 0.8 {
+            say("Kapıya çok yakın. En az 80 cm uzağa koy.")
             return
         }
         throne = p
-        pathLen = len
         pathDir = d / len
+        side = simd_normalize(simd_cross(simd_float3(0, 1, 0), pathDir))
         let t = Models.throne()
         t.simdPosition = p
         world.addChildNode(t)
         throneNode?.removeFromParentNode()
         throneNode = t
-        gateNode?.look(at: SCNVector3(p.x, door.y, p.z))
-        enterBuild(first: true)
+        gateNode?.eulerAngles.y = atan2(-side.z, side.x)
+        setSurfaces(tint: false, occ: true)
+        phase = .build
+        selected = .light
+        hint = "Savunmanı diz: dokun ya da parmağını sürükle. Ağır silahlar duvara da konur. Hazır olunca Başlat."
     }
 
-    private func enterBuild(first: Bool) {
-        phase = .build
-        era = eraFor(wave + 1)
-        setPlanes(visible: true)
-        selected = nil
-        armed = false
-        hint = first
-            ? "Savunmanı kur: okçuyu lavabo ya da tezgâha, suru ve kılıççıyı zemine koy."
-            : "Savunmanı güçlendir, sonra saldırıyı başlat."
+    func toggleBuildEra() {
+        buildEra = buildEra == .old ? .new : .old
     }
 
     func select(_ item: BuildItem) {
-        if selected == item { selected = nil } else { selected = item }
-        guard let s = selected else {
-            hint = "Savunmanı güçlendir, sonra saldırıyı başlat."
-            return
-        }
-        switch s {
-        case .ranged: hint = "\(s.title(era)) için bir yüzeye dokun: lavabo, tezgâh ya da zemin."
-        case .wall: hint = "\(s.title(era)) için zemine dokun. Düşmanın yoluna dik kurulur."
-        case .melee: hint = "\(s.title(era)) için zemine dokun. Yakınına gelen düşmana saldırır."
+        selected = selected == item ? nil : item
+        if phase == .battle {
+            hint = selected == nil ? "" : "Takviye: dokun ya da sürükle."
         }
     }
 
-    func repair() {
-        guard coins >= 30 else { return }
-        coins -= 30
-        hp = min(maxHp, hp + 25)
-        for w in walls { w.hp = w.maxHp; updateBar(w.node, 1) }
-        for d in defenders { d.hp = d.maxHp; updateBar(d.node, 1) }
-        buzz()
-    }
-
-    var upgradeCost: Int { 70 * level }
-
-    func upgrade() {
-        guard level < 6, coins >= upgradeCost else { return }
-        coins -= upgradeCost
-        level += 1
-        buzz()
-    }
-
-    func startWave() {
-        wave += 1
-        era = eraFor(wave)
-        queue = makeWave(wave, era)
-        spawnTimer = 1.0
+    func startBattle() {
+        guard phase == .build else { return }
+        phase = .battle
         selected = nil
-        armed = false
-        phase = .wave
         hint = ""
-        setPlanes(visible: false)
-        if let g = gateNode {
-            let fresh = Models.gate(era)
-            fresh.simdTransform = g.simdTransform
-            world.addChildNode(fresh)
-            g.removeFromParentNode()
-            gateNode = fresh
-        }
-        say("Dalga \(wave) · " + (era == .old ? "Ortaçağ ordusu geliyor!" : "Modern ordu geliyor!"))
-    }
-
-    private func endWave() {
-        let bonus = 15 + wave * 5
-        coins += bonus
-        addScore(50 * wave)
-        if wave > best {
-            best = wave
-            UserDefaults.standard.set(best, forKey: "taht_best")
-        }
-        say("Dalga temizlendi! +\(bonus) altın")
-        enterBuild(first: false)
-    }
-
-    private func gameOver() {
-        phase = .over
-        hint = ""
-        places.commit(score: score, wave: wave)
-        if wave > best {
-            best = wave
-            UserDefaults.standard.set(best, forKey: "taht_best")
-        }
+        attackEra = mode == .new ? .new : .old
+        refreshGate()
+        for _ in 0..<40 { spawn(pick()) }
+        say(attackEra == .old ? "Çıkarma başladı! Ortaçağ ordusu kapıda." : "Çıkarma başladı! Zırhlı birlikler kapıda.")
         buzz(.heavy)
     }
 
-    /// Aynı odada, aynı kapı ve tahtla yeniden başla.
+    func endBattle() {
+        guard phase == .battle else { return }
+        gameOver(fell: false)
+    }
+
+    private func gameOver(fell: Bool) {
+        phase = .over
+        hint = ""
+        selected = nil
+        syncStats()
+        places.commit(score: score, wave: seconds)
+        if seconds > best {
+            best = seconds
+            UserDefaults.standard.set(best, forKey: "taht_best_sec")
+        }
+        if fell {
+            world.addChildNode(at(Models.blast(radius: 0.25), throne + simd_float3(0, 0.08, 0)))
+            buzz(.heavy)
+        }
+    }
+
+    /// Aynı odada, aynı kapı ve tahtla, savunma yerinde kalarak yeniden.
     func playAgainSameRoom() {
-        clearUnits()
+        for e in enemies { e.node.removeFromParentNode() }
+        for s in shots { s.node.removeFromParentNode() }
+        enemies = []; shots = []
         resetStats()
-        enterBuild(first: true)
+        scoreF = 0; score = 0
+        phase = .build
+        selected = .light
+        hint = "Savunman yerinde. Eklemek istediklerini diz, sonra Başlat."
+    }
+
+    func clearDefense() {
+        for w in walls { w.node.removeFromParentNode() }
+        for d in defenders { d.node.removeFromParentNode() }
+        walls = []; defenders = []
+        placed = 0
     }
 
     func backToMenu() {
-        clearUnits()
+        clearAll()
+        setSurfaces(tint: false, occ: false)
         phase = .menu
         hint = ""
     }
 
-    private func clearUnits() {
+    private func clearAll() {
         for e in enemies { e.node.removeFromParentNode() }
-        for w in walls { w.node.removeFromParentNode() }
-        for d in defenders { d.node.removeFromParentNode() }
-        enemies = []; walls = []; defenders = []; queue = []
+        for s in shots { s.node.removeFromParentNode() }
+        enemies = []; shots = []
+        clearDefense()
     }
 
-    private func addScore(_ base: Int) {
-        score += Int((Double(base) * places.multiplier).rounded())
+    private func refreshGate() {
+        let g = Models.gate(attackEra, width: doorWidth)
+        g.simdPosition = door
+        g.eulerAngles.y = atan2(-side.z, side.x)
+        world.addChildNode(g)
+        gateNode?.removeFromParentNode()
+        gateNode = g
     }
 
     // MARK: Yüzey bulma
@@ -357,16 +363,36 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         return (o, d / len)
     }
 
-    /// Dokunulan noktadaki yatay yüzey (zemin, lavabo, tezgâh…).
-    private func surfacePoint(_ pt: CGPoint) -> simd_float3? {
+    /// Dokunulan noktadaki gerçek yüzey ve normali. Sırayla: algılanmış düzlem, tahmini düzlem
+    /// (LiDAR varsa derinlikten), son çare olarak ARKit'in özellik noktaları (LiDAR'sız cihazlar için).
+    private func surface(_ pt: CGPoint) -> (simd_float3, simd_float3)? {
         guard let v = view else { return nil }
         let targets: [ARRaycastQuery.Target] = [.existingPlaneGeometry, .estimatedPlane]
         for t in targets {
-            if let q = v.raycastQuery(from: pt, allowing: t, alignment: .horizontal),
+            if let q = v.raycastQuery(from: pt, allowing: t, alignment: .any),
                let r = v.session.raycast(q).first {
-                let c = r.worldTransform.columns.3
-                return simd_float3(c.x, c.y, c.z)
+                let m = r.worldTransform
+                let p = simd_float3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+                var n = simd_float3(m.columns.1.x, m.columns.1.y, m.columns.1.z)
+                let len = simd_length(n)
+                n = len > 0.001 ? n / len : simd_float3(0, 1, 0)
+                return (p, n)
             }
+        }
+        if let (o, d) = screenRay(pt), let cloud = v.session.currentFrame?.rawFeaturePoints {
+            var bestP: simd_float3?
+            var bestT = Float.greatestFiniteMagnitude
+            for p in cloud.points {
+                let rel = p - o
+                let t = simd_dot(rel, d)
+                if t < 0.15 || t > 5 { continue }
+                let perp = simd_length(rel - d * t)
+                if perp < 0.02 + t * 0.012 && t < bestT {
+                    bestT = t
+                    bestP = p
+                }
+            }
+            if let b = bestP { return (b, simd_float3(0, 1, 0)) }
         }
         return nil
     }
@@ -380,24 +406,38 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         return simd_float3(p.x, floorY, p.z)
     }
 
-    private func setPlanes(visible: Bool) {
+    private func setSurfaces(tint: Bool, occ: Bool) {
+        showTint = tint
+        showOcc = occ
+        let fy = floorY
+        let lidar = hasLidar
         view?.scene.rootNode.enumerateHierarchy { n, _ in
-            if n.name == "plane" { n.isHidden = !visible }
+            guard let name = n.name else { return }
+            if name == "tint" {
+                n.isHidden = !tint
+            } else if name == "mesh" {
+                n.isHidden = !occ
+            } else if name == "occV" {
+                n.isHidden = !occ || lidar
+            } else if name == "occH" {
+                // Zemin düzlemi ayakları kesmesin diye gizleyici yapılmaz.
+                n.isHidden = !occ || lidar || abs(n.simdWorldPosition.y - fy) < 0.06
+            }
         }
     }
 
-    // MARK: Dokunma
+    // MARK: Dokunma ve sürükleme
 
     func tap(_ pt: CGPoint) {
         switch phase {
         case .door:
-            guard let p = surfacePoint(pt) else {
-                say("Burada yüzey bulunamadı. Zemini biraz daha tara.")
+            guard let (p, n) = surface(pt), abs(n.y) > 0.6 else {
+                say("Burada zemin bulunamadı. Zemini biraz daha tara.")
                 return
             }
             floorY = p.y
             door = p
-            let g = Models.gate(era)
+            let g = Models.gate(attackEra, width: doorWidth)
             g.simdPosition = p
             world.addChildNode(g)
             gateNode?.removeFromParentNode()
@@ -412,257 +452,266 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
             }
             setThrone(p)
         case .build:
-            if let s = selected { place(s, at: pt) }
-        case .wave:
-            fire(pt)
+            if let s = selected { place(s, at: pt, quiet: false) }
+        case .battle:
+            if let s = selected { place(s, at: pt, quiet: false) } else { strike(pt) }
         default:
             break
         }
     }
 
-    private func place(_ item: BuildItem, at pt: CGPoint) {
-        guard coins >= item.cost else { say("Altın yetmiyor."); return }
-        guard (counts[item] ?? 0) < item.limit else { say("Bundan daha fazla kuramazsın."); return }
-        let surface = surfacePoint(pt)
-        let p: simd_float3
-
-        if item == .ranged {
-            guard let s = surface ?? floorPoint(pt) else {
-                say("Burada yüzey bulunamadı. Orayı biraz daha tara.")
-                return
-            }
-            p = s
-        } else {
-            if let s = surface, s.y > floorY + 0.15 {
-                say("\(item.title(era)) zemine kurulur.")
-                return
-            }
-            guard let f = floorPoint(pt) else { say("Zemine doğru dokun."); return }
-            p = f
-        }
-
-        switch item {
-        case .wall:
-            let normal = pathDir
-            let dir = simd_normalize(simd_cross(simd_float3(0, 1, 0), normal))
-            if walls.contains(where: { abs(simd_dot(p - $0.center, normal)) < 0.08 && abs(simd_dot(p - $0.center, dir)) < wallLength }) {
-                say("Başka bir sura çok yakın.")
-                return
-            }
-            let n = Models.wall(era, length: wallLength, height: wallHeight)
-            n.simdPosition = p
-            n.eulerAngles.y = atan2(-dir.z, dir.x)
-            world.addChildNode(n)
-            nextID += 1
-            let hpv = Float(22 + wave * 2)
-            walls.append(Wall(id: nextID, node: n, hp: hpv, center: p, dir: dir, normal: normal, half: wallLength / 2))
-        case .ranged:
-            let n = Models.ranged(era)
-            n.simdPosition = p
-            world.addChildNode(n)
-            n.look(at: SCNVector3(door.x, p.y, door.z))
-            defenders.append(Defender(item: .ranged, node: n, home: p, hp: 8))
-        case .melee:
-            let n = Models.melee(era)
-            n.simdPosition = p
-            world.addChildNode(n)
-            n.look(at: SCNVector3(door.x, p.y, door.z))
-            defenders.append(Defender(item: .melee, node: n, home: p, hp: Float(14 + wave * 2)))
-        }
-        coins -= item.cost
-        counts[item] = (counts[item] ?? 0) + 1
-        buzz()
+    func drag(_ pt: CGPoint) {
+        guard phase == .build || phase == .battle, let s = selected else { return }
+        let gap: CGFloat = s == .wall ? 70 : (s == .squad ? 44 : 20)
+        if hypot(pt.x - lastDrag.x, pt.y - lastDrag.y) < gap { return }
+        lastDrag = pt
+        place(s, at: pt, quiet: true)
     }
 
-    // MARK: Oyuncunun atışı
-
-    private var damageMul: Float { 1 + 0.5 * Float(level - 1) }
-
-    func toggleSpecial() {
-        guard phase == .wave, specialCd <= 0 else { return }
-        armed.toggle()
-        hint = armed ? ((era == .old ? "Ok yağmuru" : "Bomba") + " hazır: zemindeki hedefe dokun.") : ""
-    }
-
-    private func fire(_ pt: CGPoint) {
-        guard let v = view, let cam = v.pointOfView else { return }
-        let camPos = cam.simdWorldPosition
-
-        if armed {
-            guard let target = floorPoint(pt) else { say("Zemine doğru dokun."); return }
-            armed = false
-            hint = ""
-            specialCd = era == .old ? 8 : 10
-            let radius: Float = era == .old ? 0.32 : 0.4
-            let dmg: Float = (era == .old ? 3 : 7) * damageMul
-            if era == .old {
-                for i in 0..<12 {
-                    let a = Float(i) / 12 * Float.pi * 2
-                    let r = radius * Float.random(in: 0.2...1)
-                    let b = target + simd_float3(cos(a) * r, 0, sin(a) * r)
-                    let from = b + simd_float3(Float.random(in: -0.1...0.1), 1.0, Float.random(in: -0.1...0.1))
-                    launch(Models.arrow(fire: true), from: from, to: b, speed: 2.5) { }
-                }
-            } else {
-                launch(Models.bomb(), from: target + simd_float3(0, 1.2, 0), to: target, speed: 2.5) { }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-                guard let self = self else { return }
-                self.world.addChildNode(self.placed(Models.blast(radius: radius), target + simd_float3(0, 0.03, 0)))
-                for e in self.enemies where !e.dead && self.dxz(e.pos, target) < radius {
-                    self.hurt(e, dmg)
-                }
-                self.buzz(.heavy)
-            }
-            return
-        }
-
-        guard reload <= 0 else { return }
-        reload = era == .old ? 0.28 : 0.6
-
-        // Nişan yardımı: dokunulan noktaya ekranda en yakın düşman.
-        var bestEnemy: Enemy?
-        var bestDist: CGFloat = 70
-        for e in enemies where !e.dead {
-            let c = e.node.simdWorldPosition + simd_float3(0, UNIT * 0.5, 0)
-            let s = v.projectPoint(SCNVector3(c.x, c.y, c.z))
-            if s.z >= 1 { continue }
-            let d = hypot(CGFloat(s.x) - pt.x, CGFloat(s.y) - pt.y)
-            if d < bestDist { bestDist = d; bestEnemy = e }
-        }
-
-        let from = camPos + simd_float3(0, -0.08, 0)
-        let to: simd_float3
-        if let e = bestEnemy {
-            to = e.node.simdWorldPosition + simd_float3(0, UNIT * 0.5, 0)
-        } else if let f = surfacePoint(pt) ?? floorPoint(pt) {
-            to = f
-        } else if let (o, d) = screenRay(pt) {
-            to = o + d * 2.5
-        } else {
-            return
-        }
-
-        let isOld = era == .old
-        let dmg = (isOld ? 1 : 2) * damageMul
-        launch(isOld ? Models.arrow() : Models.missile(), from: from, to: to, speed: isOld ? 6 : 4) { [weak self] in
-            guard let self = self else { return }
-            if isOld {
-                if let e = bestEnemy, !e.dead { self.hurt(e, dmg) }
-            } else {
-                let r: Float = 0.16
-                self.world.addChildNode(self.placed(Models.blast(radius: r), to))
-                var hitTarget = false
-                for e in self.enemies where !e.dead && simd_distance(e.node.simdWorldPosition, to) < r + 0.05 {
-                    if e === bestEnemy { hitTarget = true }
-                    self.hurt(e, dmg)
-                }
-                if !hitTarget, let e = bestEnemy, !e.dead { self.hurt(e, dmg) }
-            }
-        }
-        buzz()
-    }
-
-    private func placed(_ n: SCNNode, _ p: simd_float3) -> SCNNode {
+    private func at(_ n: SCNNode, _ p: simd_float3) -> SCNNode {
         n.simdPosition = p
         return n
     }
 
-    private func launch(_ n: SCNNode, from a: simd_float3, to b: simd_float3, speed: Float, done: @escaping () -> Void) {
-        n.simdPosition = a
-        world.addChildNode(n)
-        n.look(at: SCNVector3(b.x, b.y, b.z))
-        let d = simd_distance(a, b)
-        let move = SCNAction.move(to: SCNVector3(b.x, b.y, b.z), duration: TimeInterval(max(0.06, d / speed)))
-        n.runAction(move) {
-            DispatchQueue.main.async {
-                n.removeFromParentNode()
-                done()
+    private func place(_ item: BuildItem, at pt: CGPoint, quiet: Bool) {
+        let era = buildEra
+        if item == .wall {
+            guard walls.count < maxWalls else { if !quiet { say("En çok \(maxWalls) sur kurulabilir.") }; return }
+            guard let p = floorPoint(pt) else { if !quiet { say("Zemine doğru dokun.") }; return }
+            if walls.contains(where: { abs(simd_dot(p - $0.center, pathDir)) < 0.05 && abs(simd_dot(p - $0.center, side)) < wallLength * 0.9 }) {
+                if !quiet { say("Başka bir sura çok yakın.") }
+                return
             }
+            let n = Models.wall(era, length: wallLength, height: wallHeight)
+            n.simdPosition = p
+            n.eulerAngles.y = atan2(-side.z, side.x)
+            world.addChildNode(n)
+            walls.append(Wall(node: n, hp: 60, center: p, dir: side, normal: pathDir, half: wallLength / 2))
+            if !quiet { buzz() }
+            return
         }
+
+        guard defenders.count < maxDefenders else {
+            if !quiet { say("Savunma dolu: en çok \(maxDefenders) birim.") }
+            return
+        }
+
+        if item == .squad {
+            guard let p = floorPoint(pt) else { if !quiet { say("Zemine doğru dokun.") }; return }
+            for i in 0..<5 {
+                let q = p + side * (Float(i) - 2) * 0.035
+                if defenders.contains(where: { $0.onFloor && dxz($0.pos, q) < 0.02 }) { continue }
+                let n = Models.melee(era)
+                n.simdPosition = q + simd_float3(0, lift, 0)
+                n.eulerAngles.y = yaw(-pathDir)
+                world.addChildNode(n)
+                defenders.append(Defender(item: .squad, era: era, node: n, body: n, pos: q, hp: 5, onFloor: true))
+            }
+            placed = defenders.count
+            if !quiet { buzz() }
+            return
+        }
+
+        // Menzilli birimler: gerçek yüzeye (tezgâh, lavabo, raf, zemin); ağır silah duvara da.
+        var p: simd_float3
+        var n = simd_float3(0, 1, 0)
+        if let (sp, sn) = surface(pt) {
+            p = sp
+            n = sn
+        } else if let f = floorPoint(pt) {
+            p = f
+        } else {
+            if !quiet { say("Burada yüzey bulunamadı. Orayı biraz daha tara.") }
+            return
+        }
+        let vertical = abs(n.y) < 0.5
+        if vertical && item == .light {
+            if !quiet { say("Duvara yalnızca ağır silah konur.") }
+            return
+        }
+        let minGap: Float = item == .heavy ? 0.06 : 0.028
+        if defenders.contains(where: { simd_distance($0.pos, p) < minGap }) { return }
+
+        let body = item == .heavy ? Models.heavy(era) : Models.light(era)
+        var node = body
+        if vertical {
+            if let cam = view?.pointOfView, simd_dot(n, cam.simdWorldPosition - p) < 0 { n = -n }
+            p += simd_normalize(simd_float3(n.x, 0, n.z)) * 0.05
+            let holder = SCNNode()
+            holder.addChildNode(Models.shelf())
+            holder.addChildNode(body)
+            holder.eulerAngles.y = yaw(simd_float3(n.x, 0, n.z))
+            node = holder
+        } else {
+            body.eulerAngles.y = yaw(-pathDir)
+        }
+        let onFloor = !vertical && abs(p.y - floorY) < 0.04
+        node.simdPosition = p + simd_float3(0, onFloor ? lift : 0.001, 0)
+        world.addChildNode(node)
+        defenders.append(Defender(item: item, era: era, node: node, body: body, pos: p,
+                                  hp: item == .heavy ? 14 : 3, onFloor: onFloor))
+        placed = defenders.count
+        if !quiet { buzz() }
     }
 
-    // MARK: Dalga üretimi
-
-    private func makeWave(_ n: Int, _ era: Era) -> [EnemyKind] {
-        let count = 5 + n * 2
-        let pool: [(EnemyKind, Float)] = era == .old
-            ? [(.piyade, 5), (.merdivenci, n >= 2 ? 3 : 0), (.kocbasi, n >= 3 ? 1.4 : 0)]
-            : [(.asker, 5), (.komando, n >= 2 ? 3 : 0), (.drone, n >= 2 ? 2.5 : 0), (.tank, n >= 3 ? 1.2 : 0)]
-        let total = pool.reduce(Float(0)) { $0 + $1.1 }
-        var q: [EnemyKind] = []
-        for _ in 0..<count {
-            var r = Float.random(in: 0..<total)
-            for (k, w) in pool {
-                r -= w
-                if r < 0 { q.append(k); break }
+    /// Savaş sırasında boş yere dokunmak: o noktaya ok yağmuru ya da bomba.
+    private func strike(_ pt: CGPoint) {
+        guard strikeCd <= 0, let target = floorPoint(pt) else { return }
+        strikeCd = 1.5
+        if buildEra == .old {
+            for _ in 0..<10 {
+                let a = Float.random(in: 0...6.28), r = Float.random(in: 0...0.12)
+                let b = target + simd_float3(cos(a) * r, 0, sin(a) * r)
+                let s = Shot(node: Models.shot(.arrow), from: b + simd_float3(0.1, 0.9, 0), to: b,
+                             dur: 0.4, arc: 0, dmg: 2, splash: 0.04, friendly: true)
+                addShot(s)
             }
+        } else {
+            let s = Shot(node: Models.shot(.bomb), from: target + simd_float3(0, 1.0, 0), to: target,
+                         dur: 0.45, arc: 0, dmg: 8, splash: 0.18, friendly: true)
+            addShot(s)
         }
-        if n % 5 == 0 { q.append(era == .old ? .sovalye : .mech) }
-        return q
+        buzz(.medium)
+    }
+
+    // MARK: Ordu üretimi
+
+    private func pick() -> EnemyKind {
+        let t = time
+        let pool: [(EnemyKind, Float)] = attackEra == .old
+            ? [(.piyade, 6), (.okcu, 3), (.kocbasi, t > 10 ? 0.6 : 0), (.mancinik, t > 15 ? 0.5 : 0)]
+            : [(.asker, 6), (.drone, t > 8 ? 1.2 : 0), (.tank, t > 12 ? 0.7 : 0)]
+        let total = pool.reduce(Float(0)) { $0 + $1.1 }
+        var r = Float.random(in: 0..<total)
+        for (k, w) in pool {
+            r -= w
+            if r < 0 { return k }
+        }
+        return pool[0].0
     }
 
     private func spawn(_ kind: EnemyKind) {
-        let w = Float(wave - 1)
-        let hpv = kind.hp * (1 + 0.12 * w + 0.01 * w * w)
-        let side = simd_cross(simd_float3(0, 1, 0), pathDir)
-        let off = kind.boss ? Float(0) : Float.random(in: -0.14...0.14)
-        var p = door + side * off
-        p.y = floorY + (kind.flies ? 0.28 : 0)
+        let lane = kind.boss ? Float(0) : Float.random(in: -doorWidth / 2...doorWidth / 2)
+        var p = door + side * lane - pathDir * Float.random(in: 0...0.12)
+        p.y = floorY
         let n = Models.enemy(kind)
         n.simdPosition = p
+        n.eulerAngles.y = yaw(pathDir)
         world.addChildNode(n)
-        nextID += 1
-        enemies.append(Enemy(id: nextID, kind: kind, node: n, hp: hpv, pos: p))
+        let hp = kind.hp * (1 + time / 120)
+        enemies.append(Enemy(kind: kind, node: n, hp: hp, pos: p, lane: lane))
     }
 
-    // MARK: Oyun döngüsü
+    // MARK: Savaş döngüsü
 
     @objc private func tick(_ l: CADisplayLink) {
         let now = l.timestamp
         let dt = Float(min(0.05, max(0, now - lastTime)))
         lastTime = now
-        guard phase == .wave else { return }
+        guard phase == .battle else { return }
         update(dt)
     }
 
-    private func dxz(_ a: simd_float3, _ b: simd_float3) -> Float {
-        let x = a.x - b.x, z = a.z - b.z
-        return (x * x + z * z).squareRoot()
+    private func addShot(_ s: Shot) {
+        if shots.count > 320 {
+            land(s)
+            return
+        }
+        s.node.simdPosition = s.from
+        world.addChildNode(s.node)
+        s.node.simdLook(at: s.to)
+        shots.append(s)
+    }
+
+    private func pickTarget(_ e: Enemy) {
+        e.tDef = nil; e.tWall = nil; e.tThrone = false
+        let r = e.kind.range
+        var bestD = r
+        for d in defenders where !d.dead {
+            let dd = simd_distance(d.pos, e.pos)
+            if dd < bestD { bestD = dd; e.tDef = d }
+        }
+        if e.tDef != nil { return }
+        for w in walls where w.hp > 0 {
+            let c = w.closest(to: e.pos)
+            if simd_dot(c - e.pos, pathDir) > 0 && dxz(c, e.pos) < r * 0.7 { e.tWall = w; return }
+        }
+        if dxz(throne, e.pos) < r { e.tThrone = true }
+    }
+
+    private func enemyFire(_ e: Enemy) {
+        let k = e.kind
+        let muzzle = e.pos + simd_float3(0, UNIT * k.scale * 0.7, 0)
+        var to = throne + simd_float3(0, 0.03, 0)
+        if let d = e.tDef { to = d.pos + simd_float3(0, UNIT * 0.4, 0) }
+        else if let w = e.tWall { to = w.closest(to: e.pos) + simd_float3(0, wallHeight * 0.6, 0) }
+        let dist = simd_distance(muzzle, to)
+        let kind: ShotKind
+        let speed: Float
+        let arc: Float
+        switch k {
+        case .okcu: kind = .arrow; speed = 1.6; arc = dist * 0.18
+        case .mancinik: kind = .stone; speed = 1.1; arc = dist * 0.35
+        case .tank: kind = .shell; speed = 2.2; arc = dist * 0.06
+        case .mech: kind = .shell; speed = 2.5; arc = 0
+        default: kind = .bullet; speed = 4; arc = 0
+        }
+        let s = Shot(node: Models.shot(kind), from: muzzle, to: to, dur: max(0.08, dist / speed),
+                     arc: arc, dmg: k.damage, splash: k.splash, friendly: false)
+        s.defender = e.tDef
+        s.wall = e.tWall
+        s.throne = e.tThrone
+        addShot(s)
     }
 
     private func update(_ dt: Float) {
-        reload = max(0, reload - dt)
-        if specialCd > 0 {
-            specialCd = max(0, specialCd - dt)
-            let total: Float = era == .old ? 8 : 10
-            let t = Int((specialCd / total * 10).rounded(.up))
-            if t != specialTenths { specialTenths = t }
-        } else if specialTenths != 0 {
-            specialTenths = 0
-        }
+        time += dt
+        strikeCd = max(0, strikeCd - dt)
 
-        if !queue.isEmpty {
-            spawnTimer -= dt
-            if spawnTimer <= 0 {
-                spawn(queue.removeFirst())
-                spawnTimer = max(0.5, 1.8 - Float(wave) * 0.08) * Float.random(in: 0.5...1.5)
+        // Karışık modda çağ 40 saniyede bir değişir.
+        if mode == .mix {
+            let era: Era = Int(time / 40) % 2 == 0 ? .old : .new
+            if era != attackEra {
+                attackEra = era
+                refreshGate()
+                say(era == .old ? "Ortaçağ dalgası geliyor!" : "Zırhlı dalga geliyor!")
             }
         }
 
-        let baseSpeed = pathLen / 16 * (1 + 0.03 * Float(wave))
+        // Kapıdan akın: hız ve kalabalık zamanla artar.
+        let cap = Int(min(260, 90 + time * 3))
+        spawnAcc += min(12, 2.5 + time * 0.08) * dt
+        while spawnAcc >= 1 {
+            spawnAcc -= 1
+            if enemies.count < cap { spawn(pick()) }
+        }
+        bossTimer -= dt
+        if bossTimer <= 0 {
+            bossTimer = 45
+            spawn(attackEra == .old ? .sovalye : .mech)
+            say(attackEra == .old ? "Şövalye komutan sahada!" : "Dev robot sahada!")
+        }
 
+        // Saldıranlar
         for e in enemies where !e.dead {
             let k = e.kind
+            e.cd -= dt
 
-            // Tırmanış: merdiveni sura dayayıp üstünden aşar.
-            if e.climb > 0 {
-                e.climb -= dt
-                let prog = 1 - max(0, e.climb) / 2.2
-                e.pos += pathDir * (0.10 / 2.2) * dt
-                e.node.simdPosition = simd_float3(e.pos.x, floorY + sin(prog * Float.pi) * wallHeight * 1.2, e.pos.z)
-                if e.climb <= 0 { e.passed.insert(e.climbWall) }
-                continue
+            if k.range > 0 {
+                e.retarget -= dt
+                if let d = e.tDef, d.dead { e.tDef = nil; e.retarget = 0 }
+                if let w = e.tWall, w.hp <= 0 { e.tWall = nil; e.retarget = 0 }
+                if e.retarget <= 0 {
+                    e.retarget = Float.random(in: 0.25...0.45)
+                    pickTarget(e)
+                }
+                if e.tDef != nil || e.tWall != nil || e.tThrone {
+                    if e.cd <= 0 {
+                        e.cd = k.cooldown * Float.random(in: 0.8...1.2)
+                        enemyFire(e)
+                    }
+                    continue
+                }
             }
 
             if let w = e.atWall {
@@ -670,197 +719,292 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
                     e.atWall = nil
                 } else {
                     w.hp -= k.wallDps * dt
-                    updateBar(w.node, w.hp / w.maxHp)
                     continue
                 }
             }
 
-            if !k.flies, let d = defenders.first(where: { !$0.dead && $0.item == .melee && dxz($0.pos, e.pos) < 0.09 }) {
-                d.hp -= k.meleeDps * dt
-                updateBar(d.node, d.hp / d.maxHp)
-                if d.hp <= 0 { kill(d) }
-                continue
+            if k.flies {
+                if dxz(e.pos, throne) < 0.06 {
+                    damageThrone(k.damage)
+                    world.addChildNode(at(Models.blast(radius: 0.06), throne + simd_float3(0, 0.1, 0)))
+                    e.dead = true
+                    e.node.removeFromParentNode()
+                    continue
+                }
+            } else {
+                if dxz(e.pos, throne) < 0.07 {
+                    damageThrone(k.throneDps * dt)
+                    continue
+                }
+                var fighting = false
+                for d in defenders where !d.dead && d.onFloor && dxz(d.pos, e.pos) < 0.04 {
+                    d.hp -= k.meleeDps * dt
+                    if d.hp <= 0 { kill(d) }
+                    fighting = true
+                    break
+                }
+                if fighting { continue }
             }
 
-            var to = simd_float3(throne.x - e.pos.x, 0, throne.z - e.pos.z)
+            let goal = throne + side * e.lane * 0.25
+            var to = simd_float3(goal.x - e.pos.x, 0, goal.z - e.pos.z)
             let dist = simd_length(to)
-            if dist < 0.09 {
-                reachThrone(e)
-                continue
-            }
+            if dist < 0.001 { continue }
             to /= dist
-            var np = e.pos + to * baseSpeed * k.speed * dt
+            var np = e.pos + to * k.speed * dt
 
             if !k.flies {
-                for w in walls where w.hp > 0 && !e.passed.contains(w.id) {
+                for w in walls where w.hp > 0 {
                     let before = simd_dot(e.pos - w.center, w.normal)
                     let after = simd_dot(np - w.center, w.normal)
-                    let lateral = simd_dot(np - w.center, w.dir)
-                    if abs(lateral) < w.half + 0.03 && before < 0 && after >= -0.045 {
-                        np = np - w.normal * (after + 0.045)
-                        if k.climbs {
-                            e.climb = 2.2
-                            e.climbWall = w.id
-                        } else {
-                            e.atWall = w
-                        }
+                    if before < 0 && after >= -0.025 && abs(simd_dot(np - w.center, w.dir)) < w.half + 0.015 {
+                        np -= w.normal * (after + 0.025)
+                        e.atWall = w
                         break
                     }
                 }
             }
 
             e.pos = np
-            e.node.simdPosition = np
-            e.node.look(at: SCNVector3(throne.x, np.y, throne.z))
+            let bob = k.vehicle ? 0 : abs(sin(time * 11 + e.seed)) * UNIT * 0.08
+            e.node.simdPosition = simd_float3(np.x, floorY + lift + bob + (k.flies ? 0.22 : 0), np.z)
+            e.node.eulerAngles.y = yaw(to)
         }
 
         // Yıkılan surlar
-        for w in walls where w.hp <= 0 {
-            world.addChildNode(placed(Models.blast(radius: 0.12), w.center + simd_float3(0, 0.05, 0)))
-            w.node.removeFromParentNode()
-            counts[.wall] = max(0, (counts[.wall] ?? 1) - 1)
+        if walls.contains(where: { $0.hp <= 0 }) {
+            for w in walls where w.hp <= 0 {
+                world.addChildNode(at(Models.blast(radius: 0.1), w.center + simd_float3(0, 0.03, 0)))
+                w.node.removeFromParentNode()
+            }
+            walls.removeAll { $0.hp <= 0 }
             buzz(.medium)
         }
-        walls.removeAll { $0.hp <= 0 }
 
-        // Savunmacılar
+        // Savunanlar
         for d in defenders where !d.dead {
             d.cd -= dt
-            if d.item == .ranged {
-                guard d.cd <= 0 else { continue }
+            if d.item == .squad {
                 var target: Enemy?
-                var bestD: Float = 1.6
-                for e in enemies where !e.dead {
-                    let dd = simd_distance(e.node.simdWorldPosition, d.pos)
-                    if dd < bestD { bestD = dd; target = e }
-                }
-                guard let t = target else { continue }
-                let isOld = era == .old
-                d.cd = isOld ? 1.1 : 0.7
-                let tp = t.node.simdWorldPosition + simd_float3(0, UNIT * 0.5, 0)
-                d.node.look(at: SCNVector3(tp.x, d.pos.y, tp.z))
-                let from = d.pos + simd_float3(0, UNIT * 0.7, 0)
-                let dmg: Float = 1 + 0.25 * Float(level - 1)
-                launch(isOld ? Models.arrow() : Models.bullet(), from: from, to: tp, speed: isOld ? 3.5 : 6) { [weak self] in
-                    if !t.dead { self?.hurt(t, dmg) }
-                }
-            } else {
-                var target: Enemy?
-                var bestD: Float = 0.5
+                var bestD: Float = 0.45
                 for e in enemies where !e.dead && !e.kind.flies {
                     let dd = dxz(e.pos, d.home)
                     if dd < bestD { bestD = dd; target = e }
                 }
                 let goal = target?.pos ?? d.home
                 let gap = dxz(goal, d.pos)
-                let reach: Float = target == nil ? 0.01 : 0.075
+                let reach: Float = target == nil ? 0.005 : 0.035
                 if gap > reach {
-                    let step = min(gap - reach * 0.9, 0.28 * dt)
+                    let step = min(gap - reach * 0.9, 0.16 * dt)
                     let dir = simd_float3(goal.x - d.pos.x, 0, goal.z - d.pos.z) / gap
                     d.pos += dir * step
-                    d.node.simdPosition = d.pos
-                    d.node.look(at: SCNVector3(goal.x, d.pos.y, goal.z))
+                    d.node.simdPosition = simd_float3(d.pos.x, floorY + lift, d.pos.z)
+                    d.node.eulerAngles.y = yaw(dir)
                 }
-                if let t = target, dxz(t.pos, d.pos) < 0.1, d.cd <= 0 {
-                    d.cd = 0.55
-                    hurt(t, 1 + 0.25 * Float(level - 1))
-                    let lunge = SCNAction.sequence([.scale(by: 1.15, duration: 0.06), .scale(by: 1 / 1.15, duration: 0.06)])
-                    d.node.runAction(lunge)
+                if let t = target, dxz(t.pos, d.pos) < 0.05, d.cd <= 0 {
+                    d.cd = 0.5
+                    hurt(t, 1.2)
                 }
+                continue
             }
+            guard d.cd <= 0 else { continue }
+            let heavy = d.item == .heavy
+            var target: Enemy?
+            var bestD: Float = heavy ? 3.0 : 0.9
+            for e in enemies where !e.dead {
+                let dd = simd_distance(e.pos, d.pos)
+                if dd < bestD { bestD = dd; target = e }
+            }
+            guard let t = target else { d.cd = 0.25; continue }
+            let aim = t.node.simdPosition + simd_float3(0, UNIT * t.kind.scale * 0.4, 0)
+            let muzzle = d.pos + simd_float3(0, UNIT * (heavy ? 0.9 : 0.6), 0)
+            let dist = simd_distance(muzzle, aim)
+            d.body.eulerAngles.y = yaw(aim - muzzle) - (d.body === d.node ? 0 : d.node.eulerAngles.y)
+            let s: Shot
+            if heavy {
+                if d.era == .old {
+                    d.cd = 2.4
+                    s = Shot(node: Models.shot(.bolt), from: muzzle, to: aim, dur: max(0.1, dist / 3),
+                             arc: dist * 0.05, dmg: 6, splash: 0.05, friendly: true)
+                } else {
+                    d.cd = 2.8
+                    s = Shot(node: Models.shot(.shell), from: muzzle, to: t.pos, dur: max(0.15, dist / 1.8),
+                             arc: dist * 0.3, dmg: 5, splash: 0.12, friendly: true)
+                }
+            } else if d.era == .old {
+                d.cd = 1.2 * Float.random(in: 0.85...1.15)
+                s = Shot(node: Models.shot(.arrow), from: muzzle, to: aim, dur: max(0.1, dist / 1.8),
+                         arc: dist * 0.15, dmg: 1, splash: 0, friendly: true)
+                s.enemy = t
+            } else {
+                d.cd = 0.6 * Float.random(in: 0.85...1.15)
+                s = Shot(node: Models.shot(.bullet), from: muzzle, to: aim, dur: max(0.06, dist / 5),
+                         arc: 0, dmg: 0.8, splash: 0, friendly: true)
+                s.enemy = t
+            }
+            addShot(s)
         }
 
+        // Mermiler
+        for s in shots {
+            s.t += dt / s.dur
+            if s.friendly, s.splash == 0, let e = s.enemy, !e.dead {
+                s.to = e.node.simdPosition + simd_float3(0, UNIT * e.kind.scale * 0.4, 0)
+            }
+            let k = min(1, s.t)
+            var p = s.from + (s.to - s.from) * k
+            p.y += sin(k * Float.pi) * s.arc
+            if s.arc > 0 { s.node.simdLook(at: p + (p - s.node.simdPosition)) }
+            s.node.simdPosition = p
+            if s.t >= 1 {
+                s.node.removeFromParentNode()
+                land(s)
+            }
+        }
+        shots.removeAll { $0.t >= 1 }
         enemies.removeAll { $0.dead }
         defenders.removeAll { $0.dead }
 
-        if phase == .wave && queue.isEmpty && enemies.isEmpty {
-            endWave()
+        statTimer -= dt
+        if statTimer <= 0 {
+            statTimer = 0.25
+            syncStats()
+        }
+        if throneHp <= 0 { gameOver(fell: true) }
+    }
+
+    private func land(_ s: Shot) {
+        if s.friendly {
+            if s.splash > 0 {
+                if s.splash > 0.045 { world.addChildNode(at(Models.blast(radius: s.splash), s.to)) }
+                for e in enemies where !e.dead && simd_distance(e.node.simdPosition, s.to) < s.splash + 0.02 {
+                    hurt(e, s.dmg)
+                }
+            } else if let e = s.enemy, !e.dead {
+                hurt(e, s.dmg)
+            }
+            return
+        }
+        if s.splash > 0 {
+            world.addChildNode(at(Models.blast(radius: s.splash), s.to))
+            for d in defenders where !d.dead && simd_distance(d.pos, s.to) < s.splash + 0.02 {
+                d.hp -= s.dmg
+                if d.hp <= 0 { kill(d) }
+            }
+            for w in walls where w.hp > 0 && simd_distance(w.closest(to: s.to), s.to) < s.splash + 0.03 {
+                w.hp -= s.dmg * 1.5
+            }
+            if simd_distance(throne, s.to) < s.splash + 0.1 { damageThrone(s.dmg) }
+        } else if let d = s.defender {
+            if !d.dead {
+                d.hp -= s.dmg
+                if d.hp <= 0 { kill(d) }
+            }
+        } else if let w = s.wall {
+            w.hp -= s.dmg
+        } else if s.throne {
+            damageThrone(s.dmg)
         }
     }
 
-    private func reachThrone(_ e: Enemy) {
-        e.dead = true
-        e.node.removeFromParentNode()
-        hp = max(0, hp - e.kind.damage)
-        buzz(.heavy)
-        world.addChildNode(placed(Models.blast(radius: 0.1), throne + simd_float3(0, 0.05, 0)))
-        if hp <= 0 { gameOver() }
+    private func damageThrone(_ x: Float) {
+        throneHp = max(0, throneHp - x)
     }
 
     private func kill(_ d: Defender) {
         d.dead = true
         d.node.removeFromParentNode()
-        counts[d.item] = max(0, (counts[d.item] ?? 1) - 1)
     }
 
     private func hurt(_ e: Enemy, _ dmg: Float) {
         guard !e.dead else { return }
         e.hp -= dmg
-        updateBar(e.node, e.hp / e.maxHp)
-        if e.hp <= 0 {
-            e.dead = true
-            coins += e.kind.gold
-            kills += 1
-            addScore(e.kind.boss ? 200 : e.kind.gold * 2)
-            let n = e.node
-            n.removeAllActions()
-            let shrink = SCNAction.scale(to: 0.001, duration: 0.18)
-            n.runAction(.sequence([shrink, .removeFromParentNode()]))
+        guard e.hp <= 0 else { return }
+        e.dead = true
+        killCount += 1
+        scoreF += Double(e.kind.points) * places.multiplier
+        if e.kind.vehicle {
+            world.addChildNode(at(Models.blast(radius: 0.05 * e.kind.scale), e.node.simdPosition))
         }
+        let n = e.node
+        n.runAction(.sequence([.scale(to: 0.001, duration: 0.15), .removeFromParentNode()]))
     }
 
-    private func updateBar(_ node: SCNNode, _ frac: Float) {
-        guard let bar = node.childNode(withName: "hp", recursively: true),
-              let fill = bar.childNode(withName: "hpfill", recursively: false) else { return }
-        let f = max(0.001, min(1, frac))
-        bar.isHidden = f >= 0.999
-        fill.scale = SCNVector3(f, 1, 1)
-        fill.position = SCNVector3(-0.3 * (1 - f), 0, 0.002)
+    private func syncStats() {
+        let pct = Int((throneHp / throneMax * 100).rounded(.up))
+        if pct != hpPct { hpPct = pct }
+        if killCount != kills { kills = killCount }
+        let sc = Int(scoreF)
+        if sc != score { score = sc }
+        let sec = Int(time)
+        if sec != seconds { seconds = sec }
+        if enemies.count != alive { alive = enemies.count }
+        if defenders.count != placed { placed = defenders.count }
     }
 
-    /// Yeni yerde ilk oyunun fetih bonusu; menüden oyun başlarken bir kez eklenir.
-    func applyPlaceBonus() {
-        let b = places.takeBonus()
-        if b > 0 {
-            score += b
-            say("Yeni taht fethedildi! +\(b) puan")
-        }
-    }
+    // MARK: ARSCNViewDelegate — algılanan yüzeyler: tarama görüntüsü ve gizleyiciler
 
-    // MARK: ARSCNViewDelegate — algılanan yüzeyleri göster
+    private func occluderMaterial() -> SCNMaterial {
+        let m = SCNMaterial()
+        m.colorBufferWriteMask = []
+        m.isDoubleSided = true
+        return m
+    }
 
     func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
-        guard let p = anchor as? ARPlaneAnchor else { return }
-        let horizontal = p.alignment == .horizontal
-        let g = SCNPlane(width: CGFloat(p.planeExtent.width), height: CGFloat(p.planeExtent.height))
-        let m = SCNMaterial()
-        m.diffuse.contents = horizontal ? rgb(0x2EC4B6, 0.30) : rgb(0xFFFFFF, 0.06)
-        m.lightingModel = .constant
-        m.isDoubleSided = true
-        g.materials = [m]
-        let plane = SCNNode(geometry: g)
-        plane.name = "plane"
-        plane.eulerAngles.x = -Float.pi / 2
-        let holder = SCNNode()
-        holder.name = "planeHolder"
-        holder.simdPosition = p.center
-        holder.eulerAngles.y = p.planeExtent.rotationOnYAxis
-        holder.addChildNode(plane)
-        node.addChildNode(holder)
-        DispatchQueue.main.async {
-            if horizontal { self.planeCount += 1 }
-            plane.isHidden = !(self.phase == .scan || self.phase == .door || self.phase == .throne || self.phase == .build)
+        if let mesh = anchor as? ARMeshAnchor {
+            let n = SCNNode(geometry: meshGeometry(mesh.geometry))
+            n.name = "mesh"
+            n.renderingOrder = -10
+            n.isHidden = !showOcc
+            node.addChildNode(n)
+            return
         }
+        guard let p = anchor as? ARPlaneAnchor, let dev = renderer.device,
+              let tintG = ARSCNPlaneGeometry(device: dev), let occG = ARSCNPlaneGeometry(device: dev) else { return }
+        let horizontal = p.alignment == .horizontal
+        tintG.update(from: p.geometry)
+        occG.update(from: p.geometry)
+        let tm = SCNMaterial()
+        tm.diffuse.contents = horizontal ? rgb(0x2EC4B6, 0.32) : rgb(0xFFB703, 0.18)
+        tm.lightingModel = .constant
+        tm.isDoubleSided = true
+        tintG.materials = [tm]
+        occG.materials = [occluderMaterial()]
+        let tint = SCNNode(geometry: tintG)
+        tint.name = "tint"
+        tint.isHidden = !showTint
+        let occ = SCNNode(geometry: occG)
+        occ.name = horizontal ? "occH" : "occV"
+        occ.renderingOrder = -10
+        occ.isHidden = !showOcc || hasLidar || (horizontal && abs(node.simdWorldPosition.y - floorY) < 0.06)
+        node.addChildNode(tint)
+        node.addChildNode(occ)
+        DispatchQueue.main.async { self.planeCount += 1 }
     }
 
     func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
-        guard let p = anchor as? ARPlaneAnchor,
-              let holder = node.childNode(withName: "planeHolder", recursively: false),
-              let plane = holder.childNode(withName: "plane", recursively: false),
-              let g = plane.geometry as? SCNPlane else { return }
-        g.width = CGFloat(p.planeExtent.width)
-        g.height = CGFloat(p.planeExtent.height)
-        holder.simdPosition = p.center
-        holder.eulerAngles.y = p.planeExtent.rotationOnYAxis
+        if let mesh = anchor as? ARMeshAnchor {
+            node.childNode(withName: "mesh", recursively: false)?.geometry = meshGeometry(mesh.geometry)
+            return
+        }
+        guard let p = anchor as? ARPlaneAnchor else { return }
+        for child in node.childNodes {
+            (child.geometry as? ARSCNPlaneGeometry)?.update(from: p.geometry)
+        }
+    }
+
+    /// LiDAR'lı cihazlarda odanın ağı: savaşçılar gerçek eşyaların arkasında kalınca gizlenir.
+    private func meshGeometry(_ g: ARMeshGeometry) -> SCNGeometry {
+        let v = g.vertices
+        let source = SCNGeometrySource(buffer: v.buffer, vertexFormat: v.format, semantic: .vertex,
+                                       vertexCount: v.count, dataOffset: v.offset, dataStride: v.stride)
+        let f = g.faces
+        let data = Data(bytes: f.buffer.contents(), count: f.buffer.length)
+        let element = SCNGeometryElement(data: data, primitiveType: .triangles,
+                                         primitiveCount: f.count, bytesPerIndex: f.bytesPerIndex)
+        let geo = SCNGeometry(sources: [source], elements: [element])
+        geo.materials = [occluderMaterial()]
+        return geo
     }
 }

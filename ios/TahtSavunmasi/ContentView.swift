@@ -12,6 +12,9 @@ struct ARViewContainer: UIViewRepresentable {
         model.attach(v)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
         v.addGestureRecognizer(tap)
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.panned(_:)))
+        pan.maximumNumberOfTouches = 1
+        v.addGestureRecognizer(pan)
 
         let coach = ARCoachingOverlayView()
         coach.session = v.session
@@ -30,6 +33,11 @@ struct ARViewContainer: UIViewRepresentable {
         init(model: GameModel) { self.model = model }
         @objc func tapped(_ g: UITapGestureRecognizer) {
             model.tap(g.location(in: g.view))
+        }
+        @objc func panned(_ g: UIPanGestureRecognizer) {
+            if g.state == .began || g.state == .changed {
+                model.drag(g.location(in: g.view))
+            }
         }
     }
 }
@@ -54,6 +62,8 @@ struct ContentView: View {
 private let gold = Color(red: 1.0, green: 0.78, blue: 0.24)
 private let panel = Color(red: 0.07, green: 0.055, blue: 0.12).opacity(0.85)
 
+private func clock(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
+
 struct HUD: View {
     @ObservedObject var model: GameModel
     @ObservedObject var places: PlaceStore
@@ -61,10 +71,11 @@ struct HUD: View {
     var body: some View {
         ZStack {
             VStack(spacing: 8) {
-                if model.phase != .menu && model.phase != .over { topBar }
+                if model.phase == .battle { topBar }
                 if !model.hint.isEmpty {
                     Text(model.hint)
                         .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.white)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(panel, in: RoundedRectangle(cornerRadius: 12))
@@ -102,17 +113,17 @@ struct HUD: View {
                     GeometryReader { g in
                         Capsule()
                             .fill(LinearGradient(colors: [.red, .orange], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: g.size.width * CGFloat(model.hp) / CGFloat(model.maxHp))
+                            .frame(width: g.size.width * CGFloat(model.hpPct) / 100)
                     }
                 }
-                .frame(width: 70, height: 12)
+                .frame(width: 64, height: 12)
             }
             .chip()
-            Text("💰 \(model.coins)").chip()
-            Text("🌊 \(model.wave)").chip()
+            Text("⏱ \(clock(model.seconds))").chip()
+            Text("☠️ \(model.kills)").chip()
             Text("⭐️ \(model.score)").chip()
             Spacer(minLength: 0)
-            Text(model.era == .old ? "🏰" : "🚀").chip()
+            Text(model.attackEra == .old ? "🏰 \(model.alive)" : "🚀 \(model.alive)").chip()
         }
         .font(.footnote.weight(.heavy))
         .padding(.horizontal, 8)
@@ -124,8 +135,9 @@ struct HUD: View {
         switch model.phase {
         case .scan:
             VStack(spacing: 8) {
-                Text("Algılanan yüzey: \(model.planeCount)")
+                Text("Algılanan yüzey: \(model.planeCount)" + (model.hasLidar ? " · LiDAR açık" : ""))
                     .font(.footnote.weight(.bold))
+                    .foregroundColor(.white)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(panel, in: Capsule())
                 Button("Tarama tamam") { model.finishScan() }
@@ -138,26 +150,8 @@ struct HUD: View {
             Button("Oturduğum yer") { model.useMyPositionAsThrone() }
                 .buttonStyle(Big())
                 .padding(.bottom, 16)
-        case .build:
+        case .build, .battle:
             buildBar
-        case .wave:
-            HStack {
-                Spacer()
-                Button { model.toggleSpecial() } label: {
-                    ZStack {
-                        Circle().fill(panel)
-                        Circle().stroke(model.armed ? gold : Color.white.opacity(0.3), lineWidth: 3)
-                        VStack(spacing: 0) {
-                            Text(model.era == .old ? "🔥" : "💣").font(.system(size: 30))
-                            Text(model.specialTenths == 0 ? (model.era == .old ? "Yağmur" : "Bomba") : "\(model.specialTenths)")
-                                .font(.caption2.weight(.heavy))
-                        }
-                    }
-                    .frame(width: 78, height: 78)
-                    .opacity(model.specialTenths == 0 ? 1 : 0.5)
-                }
-                .padding(.trailing, 16).padding(.bottom, 16)
-            }
         default:
             EmptyView()
         }
@@ -165,42 +159,44 @@ struct HUD: View {
 
     private var buildBar: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ForEach(BuildItem.allCases) { item in
-                    let n = model.counts[item] ?? 0
-                    let ok = model.coins >= item.cost && n < item.limit
                     Button { model.select(item) } label: {
                         VStack(spacing: 2) {
-                            Text(item.icon(model.era)).font(.system(size: 26))
-                            Text(item.title(model.era)).font(.caption.weight(.bold))
-                            Text("\(item.cost) 💰").font(.caption2.weight(.heavy)).foregroundColor(gold)
+                            Text(item.icon(model.buildEra)).font(.system(size: 24))
+                            Text(item.title(model.buildEra))
+                                .font(.caption2.weight(.bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 74)
+                        .frame(maxWidth: .infinity, minHeight: 60)
                         .background(model.selected == item ? Color(red: 0.23, green: 0.16, blue: 0.02).opacity(0.9) : panel,
                                     in: RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14)
                             .stroke(model.selected == item ? gold : Color.white.opacity(0.15), lineWidth: 2))
                     }
-                    .disabled(!ok)
-                    .opacity(ok ? 1 : 0.45)
                 }
             }
             HStack(spacing: 8) {
-                Button { model.repair() } label: {
-                    Label("Onar 30", systemImage: "bandage.fill").frame(maxWidth: .infinity, minHeight: 46)
+                Button { model.toggleBuildEra() } label: {
+                    Text(model.buildEra == .old ? "🏰 Eski" : "🚀 Yeni").frame(maxWidth: .infinity, minHeight: 46)
                 }
                 .buttonStyle(Small())
-                .disabled(model.coins < 30)
-                Button { model.upgrade() } label: {
-                    Label(model.level < 6 ? "Güç \(model.level + 1) · \(model.upgradeCost)" : "Güç MAX",
-                          systemImage: "bolt.fill").frame(maxWidth: .infinity, minHeight: 46)
+                if model.phase == .build {
+                    Button { model.clearDefense() } label: {
+                        Text("Temizle (\(model.placed))").frame(maxWidth: .infinity, minHeight: 46)
+                    }
+                    .buttonStyle(Small())
+                    Button { model.startBattle() } label: {
+                        Text("Başlat ▶").frame(maxWidth: .infinity, minHeight: 46)
+                    }
+                    .buttonStyle(Go())
+                } else {
+                    Button { model.endBattle() } label: {
+                        Text("Bitir").frame(maxWidth: .infinity, minHeight: 46)
+                    }
+                    .buttonStyle(Small())
                 }
-                .buttonStyle(Small())
-                .disabled(model.level >= 6 || model.coins < model.upgradeCost)
-                Button { model.startWave() } label: {
-                    Text("Saldırı \(model.wave + 1) ▶").frame(maxWidth: .infinity, minHeight: 46)
-                }
-                .buttonStyle(Go())
             }
         }
         .foregroundColor(.white)
@@ -208,7 +204,7 @@ struct HUD: View {
         .padding(.bottom, 12)
     }
 
-    // MARK: Menü ve oyun sonu
+    // MARK: Menü ve son ekran
 
     private var menu: some View {
         ZStack {
@@ -219,22 +215,23 @@ struct HUD: View {
                     Text("Taht Savunması")
                         .font(.system(size: 40, weight: .black, design: .rounded))
                         .foregroundColor(gold)
-                    Text("Odayı tara, savunmanı gerçek yüzeylere kur. Minik savaşçılar zeminden tahtına yürüyecek.")
+                    Text("Odayı tara, savunmanı gerçek yüzeylere diz, başlat ve izle. Kapıdan yüzlerce minik savaşçı tahtına akın edecek.")
                         .font(.callout)
                         .multilineTextAlignment(.center)
                         .opacity(0.9)
-                    modeButton("🏰", "Eski Teknoloji", "Ok, sur, okçu ve kılıççı. Düşman merdiven dayar.", .old)
-                    modeButton("🚀", "Yeni Teknoloji", "Füze, bomba, bariyer ve taret. Drone ve tank gelir.", .new)
-                    modeButton("⚔️", "Karışık", "Her dalgada çağ değişir.", .mix)
+                    modeButton("🏰", "Eski Teknoloji", "Piyade, okçu, koçbaşı ve mancınık ordusu.", .old)
+                    modeButton("🚀", "Yeni Teknoloji", "Tüfekli asker, tank ve drone akını.", .new)
+                    modeButton("⚔️", "Karışık", "40 saniyede bir çağ değişir.", .mix)
                     VStack(spacing: 4) {
                         Text("📍 \(places.currentLabel)" + (places.status.isEmpty ? "" : " · \(places.status)"))
                         Text("Çarpan ×\(String(format: "%.2f", places.multiplier)) · \(places.places.count) taht · Toplam \(places.totalScore) puan")
-                        if model.best > 0 { Text("En iyi: Dalga \(model.best)") }
+                        if model.best > 0 { Text("En uzun direniş: \(clock(model.best))") }
                     }
                     .font(.footnote.weight(.semibold))
                     .opacity(0.8)
                     .padding(.top, 6)
                 }
+                .foregroundColor(.white)
                 .padding(22)
             }
         }
@@ -261,19 +258,23 @@ struct HUD: View {
         ZStack {
             Color.black.opacity(0.75).ignoresSafeArea()
             VStack(spacing: 12) {
-                Text("🚽💥").font(.system(size: 64))
-                Text("Taht düştü!")
+                Text(model.hpPct <= 0 ? "🚽💥" : "🚽👑").font(.system(size: 64))
+                Text(model.hpPct <= 0 ? "Taht düştü!" : "Savaş bitti")
                     .font(.system(size: 38, weight: .black, design: .rounded))
                     .foregroundColor(gold)
-                Text("\(model.wave). dalgaya kadar dayandın, \(model.kills) savaşçı devirdin.")
+                Text("\(clock(model.seconds)) direndin, \(model.kills) savaşçı devrildi.")
                     .multilineTextAlignment(.center)
                 Text("Puan: \(model.score) · Çarpan ×\(String(format: "%.2f", places.multiplier))")
                     .font(.headline)
-                Text("📍 \(places.currentLabel) · En iyi: Dalga \(model.best)")
+                Text("📍 \(places.currentLabel) · En uzun direniş: \(clock(model.best))")
                     .font(.footnote).opacity(0.8)
                 Button("Aynı odada tekrar") { model.playAgainSameRoom() }.buttonStyle(Big())
-                Button("Ana menü") { model.backToMenu() }.buttonStyle(Small())
+                Button { model.backToMenu() } label: {
+                    Text("Ana menü").frame(minWidth: 140, minHeight: 44)
+                }
+                .buttonStyle(Small())
             }
+            .foregroundColor(.white)
             .padding(24)
         }
     }
