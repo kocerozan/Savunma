@@ -173,6 +173,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         v.automaticallyUpdatesLighting = true
         v.scene.rootNode.addChildNode(world)
         lift = hasLidar ? 0.005 : 0.002
+        _ = Sound.shared
         guard ARWorldTrackingConfiguration.isSupported else { return }
         let c = ARWorldTrackingConfiguration()
         c.planeDetection = [.horizontal, .vertical]
@@ -285,6 +286,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         for _ in 0..<40 { spawn(pick()) }
         say(attackEra == .old ? "Çıkarma başladı! Ortaçağ ordusu kapıda." : "Çıkarma başladı! Zırhlı birlikler kapıda.")
         buzz(.heavy)
+        Sound.shared.play(.horn)
     }
 
     func endBattle() {
@@ -302,6 +304,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
             best = seconds
             UserDefaults.standard.set(best, forKey: "taht_best_sec")
         }
+        Sound.shared.play(fell ? .gameOver : .victory)
         if fell {
             world.addChildNode(at(Models.blast(radius: 0.25), throne + simd_float3(0, 0.08, 0)))
             buzz(.heavy)
@@ -488,6 +491,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
             world.addChildNode(n)
             walls.append(Wall(node: n, hp: 60, center: p, dir: side, normal: pathDir, half: wallLength / 2))
             if !quiet { buzz() }
+            Sound.shared.play(.place)
             return
         }
 
@@ -509,6 +513,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
             }
             placed = defenders.count
             if !quiet { buzz() }
+            Sound.shared.play(.place)
             return
         }
 
@@ -552,6 +557,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
                                   hp: item == .heavy ? 14 : 3, onFloor: onFloor))
         placed = defenders.count
         if !quiet { buzz() }
+        Sound.shared.play(.place)
     }
 
     /// Savaş sırasında boş yere dokunmak: o noktaya ok yağmuru ya da bomba.
@@ -662,6 +668,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         s.wall = e.tWall
         s.throne = e.tThrone
         addShot(s)
+        Sound.shared.play(kind == .bullet ? .gun : (kind == .shell ? .missile : .bow), volume: 0.45)
     }
 
     private func update(_ dt: Float) {
@@ -689,6 +696,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         if bossTimer <= 0 {
             bossTimer = 45
             spawn(attackEra == .old ? .sovalye : .mech)
+            Sound.shared.play(.horn)
             say(attackEra == .old ? "Şövalye komutan sahada!" : "Dev robot sahada!")
         }
 
@@ -726,6 +734,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
             if k.flies {
                 if dxz(e.pos, throne) < 0.06 {
                     damageThrone(k.damage)
+                    Sound.shared.play(.throneHit)
                     world.addChildNode(at(Models.blast(radius: 0.06), throne + simd_float3(0, 0.1, 0)))
                     e.dead = true
                     e.node.removeFromParentNode()
@@ -779,6 +788,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
             }
             walls.removeAll { $0.hp <= 0 }
             buzz(.medium)
+            Sound.shared.play(.crumble)
         }
 
         // Savunanlar
@@ -804,6 +814,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
                 if let t = target, dxz(t.pos, d.pos) < 0.05, d.cd <= 0 {
                     d.cd = 0.5
                     hurt(t, 1.2)
+                    Sound.shared.play(.clang, volume: 0.7)
                 }
                 continue
             }
@@ -843,6 +854,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
                 s.enemy = t
             }
             addShot(s)
+            Sound.shared.play(heavy ? (d.era == .old ? .bow : .missile) : (d.era == .old ? .bow : .gun), volume: heavy ? 1 : 0.7)
         }
 
         // Mermiler
@@ -876,7 +888,10 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
     private func land(_ s: Shot) {
         if s.friendly {
             if s.splash > 0 {
-                if s.splash > 0.045 { world.addChildNode(at(Models.blast(radius: s.splash), s.to)) }
+                if s.splash > 0.045 {
+                    world.addChildNode(at(Models.blast(radius: s.splash), s.to))
+                    Sound.shared.play(.blast, volume: min(1, 0.4 + s.splash * 4))
+                }
                 for e in enemies where !e.dead && simd_distance(e.node.simdPosition, s.to) < s.splash + 0.02 {
                     hurt(e, s.dmg)
                 }
@@ -887,6 +902,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         }
         if s.splash > 0 {
             world.addChildNode(at(Models.blast(radius: s.splash), s.to))
+            Sound.shared.play(.blast, volume: 0.6)
             for d in defenders where !d.dead && simd_distance(d.pos, s.to) < s.splash + 0.02 {
                 d.hp -= s.dmg
                 if d.hp <= 0 { kill(d) }
@@ -904,6 +920,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
             w.hp -= s.dmg
         } else if s.throne {
             damageThrone(s.dmg)
+            Sound.shared.play(.throneHit, volume: 0.6)
         }
     }
 
@@ -922,6 +939,7 @@ final class GameModel: NSObject, ObservableObject, ARSCNViewDelegate {
         guard e.hp <= 0 else { return }
         e.dead = true
         killCount += 1
+        Sound.shared.play(.die, volume: e.kind.boss ? 1 : 0.6)
         scoreF += Double(e.kind.points) * places.multiplier
         if e.kind.vehicle {
             world.addChildNode(at(Models.blast(radius: 0.05 * e.kind.scale), e.node.simdPosition))
